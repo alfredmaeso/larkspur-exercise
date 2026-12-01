@@ -7,15 +7,37 @@ committed, stop: that is a key in the repo's history, it is on the remote, and
 it needs the key rotated by whoever issued it, not a `git rm`. Say so plainly,
 tell them to raise it in the room now, and stop there.
 
+**Before the session?** If they say it is Day 0, or they have no team repo yet and the
+session has not started, the laptop check is the pre-work check zip
+(`basecamp-prework-check`) the event hosts sent: point them to it. If they are already in a
+practice clone of this template, run `python3 setup.py --day0 --json` instead, loop on that,
+and stop at READY. Either way, do not ask for a key and do not send them to create or clone a
+team repo; both come at the start of the session. (If it says `unrecognized arguments:
+--day0`, their practice clone is older than the check: `git pull` in it, or use the pre-work
+check zip.)
+
 Then run `python3 setup.py --json` and read the result. Then loop:
 
 1. Take the FIRST failing required check. They are in dependency order: this
    laptop, then git, then the credential. Fix that one thing, using the check's
    own `fix` text as the primary instruction. Typical fixes you may apply
-   directly: create the venv (`python3 setup.py --fix`), write `.env` from
-   `.env.example` (ask them to paste the key, never invent one, never echo it
-   back), `git config` identity, a `gh auth login` walkthrough, clone or
-   re-clone the team repo.
+   directly: create the venv (`python3 setup.py --fix`), `git config` identity,
+   a `gh auth login` walkthrough, clone or re-clone the team repo. A key never
+   goes through you: do not ask for it, do not write it into `.env`, and never
+   echo one back.
+
+   **No key yet?** In the workshop the key is on the build site. Tell them to copy it
+   from the box **Your key to Claude** in Setting up, Part 3, or from
+   **Menu → Copy your key to Claude**. If the box says the key is not released yet,
+   they ask the facilitator. Then they run `python3 setup.py --key` **in their own
+   terminal** (in VS Code: Terminal → New Terminal) and paste it there. Do not run that
+   command yourself, and do not suggest `!` mode: neither has a terminal to paste into,
+   so the hidden prompt cannot work. **Never ask them to paste the key into this chat.**
+   Anything typed here goes into the transcript, and this key is shared by the whole
+   room. If they paste it here anyway, tell them to say so to the facilitator.
+   Have their own key instead? The same command takes it. `.env` is not readable
+   from here on purpose (`.claude/settings.json` denies it), so check the result with
+   `python3 setup.py --json`, never by opening `.env`.
 2. Re-run `python3 setup.py --json`. Repeat until `ready` is true or you hit
    something only a human can do.
 3. Things you must HAND BACK, not do: pasting credentials, creating the GitHub
@@ -25,7 +47,10 @@ Then run `python3 setup.py --json` and read the result. Then loop:
 4. Things you must NEVER do: edit `support/`, `verify.py`, `setup.py`,
    `readout.py` or `pod_sync.py` to make a check pass; weaken `.gitignore` or
    `.gitattributes`. If a check itself seems wrong, say so out loud. That is a
-   workshop bug worth flagging.
+   workshop bug worth flagging. A script that crashes on this laptop is not
+   that: an encoding error, a path, `.venv` or git state is the laptop, so fix
+   the laptop and re-run (Windows `charmap`/`cp1252` errors: `$env:PYTHONUTF8 = "1"`
+   in PowerShell, `set PYTHONUTF8=1` in cmd).
 5. Before ANY re-clone, copy the old `.workshop/` across to the new checkout.
    It holds their saved codes and their bench baselines, none of which exist
    on the remote and none of which can be reconstructed. Re-cloning over the

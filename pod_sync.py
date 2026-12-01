@@ -33,6 +33,15 @@ import subprocess
 import sys
 import time
 
+# Windows writes to a pipe (Claude Code, VS Code tasks) in its code page, cp1252,
+# which has no ✏ or →. Every file in this pack is UTF-8, so its output is too.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        if (_stream.encoding or "").lower().replace("-", "") != "utf8":
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
@@ -65,7 +74,7 @@ GATE_NAMES = {"1.2": "Make the loop keep going", "1.3": "Make the tools route",
 def git(*args, timeout=40):
     try:
         r = subprocess.run(["git", *args], cwd=HERE, capture_output=True,
-                           text=True, timeout=timeout)
+                           text=True, encoding="utf-8", errors="replace", timeout=timeout)
         return r.returncode, (r.stdout + r.stderr).strip()
     except FileNotFoundError:
         return 127, "git is not installed"
@@ -86,7 +95,7 @@ def last_line(text):
 # the roster
 # ---------------------------------------------------------------------------
 # TEAM.md is the roster: the team's name and one typed name per person. The
-# overnight review reads the names off it, and --status prints it as one
+# client review (review.py) reads it, and --status prints it as one
 # paste-able line. Nothing derives a job from its order. The team decides in the
 # moment who does what, and the one rule that holds is the canon rule: one
 # person pushes at the end of the build, agreed before the clock runs out.
@@ -98,7 +107,7 @@ ROSTER_PLACEHOLDER = re.compile(r"<[^<>]*>")  # unfilled template text
 def read_roster():
     """The names in TEAM.md, in order, placeholders dropped."""
     try:
-        with open(TEAM_PATH, encoding="utf-8") as fh:
+        with open(TEAM_PATH, encoding="utf-8", errors="replace") as fh:
             text = fh.read()
     except OSError:
         return []
@@ -181,7 +190,7 @@ def ahead_behind(ref):
 def load_profile():
     """Read-only view of verify.py's own file. Same shape, never written here."""
     try:
-        with open(PROFILE_PATH) as f:
+        with open(PROFILE_PATH, encoding="utf-8", errors="replace") as f:
             return json.load(f)
     except Exception:  # noqa: BLE001 - a missing or half-written file means nothing banked
         return {"name": None, "banked": {}, "caught_up": [], "banked_from_checkpoint": []}
@@ -296,7 +305,7 @@ def cmd_status(args):
     if names:
         print("            pushed by: %s" % ", ".join(names))
 
-    # One paste-able line. The overnight review reads these names, and it is
+    # One paste-able line. The client review (review.py) reads TEAM.md, and it is
     # the fastest way to see the roster is actually finished.
     people = read_roster()
     if people:
@@ -378,12 +387,49 @@ def push_with_retry(ref, attempts=3):
     return False, "gave up after three attempts", "rejected"
 
 
+def key_guard(ref):
+    """None when nothing key-shaped would leave this laptop. Otherwise the
+    lines for fail(): which file and line, why it matters, how to fix it. The
+    key itself is never printed, only its last four characters."""
+    from support import keyscan
+    in_staged = keyscan.staged(HERE)
+    in_commits = keyscan.outgoing(HERE)
+    if in_staged is None or in_commits is None:
+        return ("Stopped. Nothing was committed or pushed.",
+                "git could not show what would be pushed, so this command could not check",
+                "it for a key to Claude. Run  git status  and fix what it reports, then run",
+                "  python3 pod_sync.py --push-canon",
+                "again. Still stuck? Tell your facilitator.")
+    hits = in_staged + in_commits
+    if not hits:
+        return None
+    lines = ["Stopped. Nothing was committed or pushed.",
+             "A key to Claude is in what would go to the team repo:"]
+    lines += ["  " + keyscan.where(h) for h in hits[:10]]
+    if len(hits) > 10:
+        lines.append("  ... and %d more" % (len(hits) - 10))
+    lines += [""] + keyscan.WHY.splitlines() + ["", "To fix it:"]
+    step = 1
+    if in_commits:
+        lines += ["  %d. The key is in a commit you made on this laptop. Undo your commits here" % step,
+                  "     and keep all your files as they are:",
+                  "       git reset --soft %s" % ref]
+        step += 1
+    lines += ["  %d. Open the file and delete the key. The key belongs only in .env, which" % step,
+              "     is never pushed. Your code does not need it in the file: the kit reads",
+              "     .env for you.",
+              "  %d. Run the same command again:  python3 pod_sync.py --push-canon" % (step + 1),
+              "Was this key already pushed, from this laptop or another one? Tell your",
+              "facilitator now, so the key can be changed for the room."]
+    return tuple(lines)
+
+
 def regenerate_readout():
     """The readout is half the submission, and a stale one is worse than none:
     it shows the agent as it was two blocks ago."""
     try:
         r = subprocess.run([sys.executable, os.path.join(HERE, "readout.py")],
-                           cwd=HERE, capture_output=True, text=True, timeout=180)
+                           cwd=HERE, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
     except (OSError, subprocess.SubprocessError) as exc:
         return False, "%s: %s" % (type(exc).__name__, exc)
     if r.returncode == 0:
@@ -507,6 +553,13 @@ def cmd_push_canon(args):
         print(RULE)
         return 0
 
+    # Last look before anything is committed: no key to Claude may go out, in
+    # the files staged now or in a commit made here earlier that a push would send.
+    refused = key_guard(ref)
+    if refused:
+        git("reset", "-q", "--", *present)   # unstage; the files themselves are untouched
+        return fail(*refused)
+
     author = git_out("config", "user.name") or "unknown"
     # The subject line is what gate_of() and the status board read; keep it.
     # The body is for the teammate who was not here: what changed, and why, in
@@ -573,9 +626,9 @@ def save_my_agent(gate):
     while os.path.exists(path):  # same second, same block: keep both, in order
         path = os.path.join(MINE_DIR, "agent-%s-%s-%d.py" % (block, stamp, n))
         n += 1
-    with open(src) as fh:
+    with open(src, encoding="utf-8", errors="replace") as fh:
         body = fh.read()
-    with open(path, "w") as fh:
+    with open(path, "w", encoding="utf-8") as fh:
         fh.write(body)
     return path
 

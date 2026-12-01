@@ -34,6 +34,15 @@ import os
 import sys
 import time
 
+# Windows writes to a pipe (Claude Code, VS Code tasks) in its code page, cp1252,
+# which has no ✏ or →. Every file in this pack is UTF-8, so its output is too.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        if (_stream.encoding or "").lower().replace("-", "") != "utf8":
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
@@ -47,7 +56,14 @@ def _last_name_for(pnr: str):
     for task in STAGE1_TASKS:
         if task["pnr"] == pnr:
             return task["last_name"]
-    return None
+    # Any other PNR in the data pack (H4MC7Y and the rest of the fixture index):
+    # take the lead passenger's name from the booking, so --last-name is only
+    # needed for a PNR that is not in the pack at all.
+    try:
+        from support import mock_backend
+        return mock_backend.get_booking_raw(pnr)["passengers"][0]["last_name"]
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def run_one(pnr: str, last_name: str, message: str, trace: bool, shape: str = "",
@@ -75,6 +91,17 @@ def run_one(pnr: str, last_name: str, message: str, trace: bool, shape: str = ""
         # NOT truncated. This banner carries the API's whole message, because
         # the sentence that names what the API could not accept is usually the
         # second one, and the step above this says to read the error verbatim.
+        #
+        # Unless the run never reached Claude at all (no key, a refused key, no
+        # network). That is this seat's fault, not the conversation's, so it
+        # says so in plain words and stops: there is no turn to read, and the
+        # last trace on disk stays the last real one.
+        from support.access import explain
+        access = explain(exc, "This run")
+        if access:
+            print(f"\n{access}")
+            print("\n  This run did not finish, so there is no result to read.")
+            raise SystemExit(1)
         failure = f"{type(exc).__name__}: {exc}"
         print(f"\n[!!] {failure}")
 
@@ -174,7 +201,7 @@ def run_all(message: str, trace: bool, verbose: bool = False) -> None:
     where = None
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as fh:
+        with open(path, "w", encoding="utf-8") as fh:
             json.dump({"generated": time.strftime("%Y-%m-%dT%H:%M:%S"),
                        "shapes": rows, "totals": totals}, fh, indent=2, default=str)
         where = os.path.relpath(path, HERE)
@@ -356,7 +383,7 @@ def main() -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("pnr", nargs="?", help="PNR to run, e.g. K7PQ2M")
-    parser.add_argument("--last-name", help="required if pnr isn't one of the Stage 1 tasks")
+    parser.add_argument("--last-name", help="only needed for a PNR that is not in the data pack")
     parser.add_argument("--message", default=DEFAULT_MESSAGE)
     parser.add_argument("--trace", action="store_true")
     parser.add_argument("-v", "--verbose", action="store_true",
