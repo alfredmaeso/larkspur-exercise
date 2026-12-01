@@ -68,15 +68,16 @@ def run_agent(pnr: str, last_name: str, message: str) -> str:            # ✏�
     answer = ""
     turns = 1
     while response.stop_reason == "tool_use" and turns < MAX_TOOL_CALLS:
-        messages.append({"role": "assistant", "content": text_of(response)})
+        messages.append({"role": "assistant", "content": response.content})
         messages.append({"role": "user", "content": tool_results(response)})
-        answer = text_of(response)
+        
         response = client.messages.create(
             model=MODEL, max_tokens=4096, system=runtime_preamble() + SYSTEM_PROMPT + TONE_ADDENDUM,
             thinking={"type": "adaptive"}, tools=tools, messages=messages,
         )
+        
         turns += 1
-
+    answer = text_of(response)
     return answer
 
 
@@ -119,14 +120,14 @@ def build_tools() -> List[Dict[str, Any]]:                 # ✏️ Build 1, ste
                 "type": "object",
                 "properties": {
                     "flight_no": {"type": "string"},
-                    "date": {"type": "string", "description": "MM/DD/YYYY"},
+                    "date": {"type": "string", "description": "YYYY-MM-DD"},
                 },
                 "required": ["flight_no", "date"],
             },
         },
         {
             "name": "search_alternatives",
-            "description": "search",
+            "description": ("Find the rebooking options Larkspur can offer for the disrupted segment on this booking: alternative flights, each with an option_id. Use it after lookup_booking has confirmed the booking, when the flight is cancelled or the customer will miss a connection. Read-only: it does not hold or change anything. To reserve one of the options, pass its option_id to hold_seat. Only offer options this tool returns; never invent a flight, a time or a seat."),
             "input_schema": {
                 "type": "object",
                 "properties": {"pnr": {"type": "string"}},
